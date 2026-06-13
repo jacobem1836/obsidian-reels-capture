@@ -29,6 +29,17 @@ Note appears in vault, searchable with Dataview
 
 No always-on server. No paid hosting. GitHub Actions is free and unlimited on public repos.
 
+## ⚠️ Privacy: this repo is your datastore
+
+The workflow commits every captured note back into **this repo** (`notes/reels/`) and pushes it — that's how the Obsidian Git sync works. So if you fork this and run it on a **public** repo, every reel you capture, its URL, creator, transcript, and AI summary becomes **publicly visible** in your repo and its git history.
+
+Decide before you capture anything:
+
+- **Easiest — make your fork private.** GitHub Actions still gives you 2,000 free minutes/month (this pipeline uses ~5 min/run), capture and sync work unchanged, and nothing is public. Recommended unless you specifically want the notes public.
+- **Keep code public, notes private — split it.** Keep a public copy as a framework showcase, and point the workflow at a *separate private notes repo*: in `capture.yml`, check out and push notes to the private repo using a PAT secret with write access to it, and configure Obsidian Git to pull that private repo. More setup, but your framework stays public while your captures stay private.
+
+If you've already captured notes into a public repo and want them gone, untracking them isn't enough — they remain in git history. Purge with `git filter-repo` (or make the repo private) and force-push.
+
 ## Repo layout
 
 ```
