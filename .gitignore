@@ -1,0 +1,25 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.local
+*.mp4
+*.webm
+*.mp3
+*.wav
+*.m4a
+*.mkv
+.DS_Store
+.vscode/
+.idea/
+tmp/
+/tmp/
+.coverage
+htmlcov/
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+
+# captured reel notes -- kept local, not tracked
+notes/reels/*.md

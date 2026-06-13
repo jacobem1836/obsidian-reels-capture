@@ -1,0 +1,162 @@
+name: capture-reel
+
+on:
+  repository_dispatch:
+    types: [capture-reel]
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Reel URL
+        required: true
+        type: string
+      note:
+        description: Optional annotation
+        required: false
+        type: string
+        default: ""
+      source_hint:
+        description: Platform hint (instagram|tiktok|youtube)
+        required: false
+        type: string
+        default: ""
+
+# Serialise all capture jobs -- prevents push conflicts when two reels
+# arrive simultaneously.
+concurrency:
+  group: capture
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 1
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Verify ffmpeg (pre-installed on ubuntu-latest)
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
+          ffmpeg -version | head -1
+
+      - name: Install Python dependencies
+        run: pip install -U -r requirements.txt
+
+      - name: Resolve inputs
+        id: inputs
+        run: |
+          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
+            echo "url=${{ github.event.client_payload.url }}" >> "$GITHUB_OUTPUT"
+            echo "note=${{ github.event.client_payload.note }}" >> "$GITHUB_OUTPUT"
+            echo "source_hint=${{ github.event.client_payload.source_hint }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "url=${{ inputs.url }}" >> "$GITHUB_OUTPUT"
+            echo "note=${{ inputs.note }}" >> "$GITHUB_OUTPUT"
+            echo "source_hint=${{ inputs.source_hint }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Write Instagram cookies
+        if: |
+          contains(steps.inputs.outputs.source_hint, 'instagram') ||
+          contains(steps.inputs.outputs.url, 'instagram.com') ||
+          steps.inputs.outputs.source_hint == ''
+        env:
+          INSTAGRAM_COOKIES: ${{ secrets.INSTAGRAM_COOKIES }}
+        run: |
+          if [ -n "$INSTAGRAM_COOKIES" ]; then
+            printf '%s' "$INSTAGRAM_COOKIES" > /tmp/instagram_cookies.txt
+            chmod 600 /tmp/instagram_cookies.txt
+            echo "INSTAGRAM_COOKIES_PATH=/tmp/instagram_cookies.txt" >> "$GITHUB_ENV"
+          fi
+
+      - name: Cookie health check (Instagram)
+        if: env.INSTAGRAM_COOKIES_PATH != ''
+        run: |
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+            --cookie /tmp/instagram_cookies.txt \
+            "https://www.instagram.com/instagram/")
+          echo "Instagram cookie check HTTP $STATUS"
+          if [ "$STATUS" != "200" ]; then
+            echo "::warning::Instagram cookies may be expired (HTTP $STATUS). The download will be attempted anyway."
+          fi
+
+      - name: Run capture pipeline
+        id: pipeline
+        env:
+          DEEPGRAM_API_KEY: ${{ secrets.DEEPGRAM_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          set +e
+          OUTPUT=$(python -m src.capture \
+            --url "${{ steps.inputs.outputs.url }}" \
+            --note "${{ steps.inputs.outputs.note }}" \
+            --source-hint "${{ steps.inputs.outputs.source_hint }}")
+          EXIT_CODE=$?
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+          echo "output=$OUTPUT" >> "$GITHUB_OUTPUT"
+          echo "$OUTPUT"
+          exit $EXIT_CODE
+
+      - name: Commit and push note
+        if: always()
+        run: |
+          git config user.name "reels-capture[bot]"
+          git config user.email "reels-capture[bot]@users.noreply.github.com"
+          git add notes/
+          if git diff --cached --quiet; then
+            echo "No new notes to commit."
+          else
+            git commit -m "feat(notes): add captured reel note"
+            git push
+          fi
+
+      - name: Open issue on auth failure
+        if: steps.pipeline.outputs.exit_code == '2'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          EXISTING=$(gh issue list --label "cookies-expired" --state open --json number --jq '.[0].number')
+          if [ -z "$EXISTING" ]; then
+            gh issue create \
+              --title "Instagram cookies expired" \
+              --label "cookies-expired" \
+              --body "The capture pipeline failed with an authentication error. Instagram cookies stored in the \`INSTAGRAM_COOKIES\` secret have likely expired.
+
+          **Action required:** Re-export your Instagram cookies from a logged-in browser session, then update the repo secret.
+
+          See \`scripts/refresh_cookies.md\` for step-by-step instructions.
+
+          Failed URL: ${{ steps.inputs.outputs.url }}
+          Triggered at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          else
+            echo "Auth failure issue #$EXISTING already open -- skipping duplicate."
+          fi
+
+      - name: Job summary
+        if: always()
+        run: |
+          echo "## Capture result" >> "$GITHUB_STEP_SUMMARY"
+          echo "- URL: ${{ steps.inputs.outputs.url }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Exit code: ${{ steps.pipeline.outputs.exit_code }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Output: ${{ steps.pipeline.outputs.output }}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cleanup cookies
+        if: always()
+        run: |
+          rm -f /tmp/instagram_cookies.txt

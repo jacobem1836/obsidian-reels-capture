@@ -1,0 +1,48 @@
+[project]
+name = "reels-capture"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "yt-dlp>=2026.1.1",
+    "deepgram-sdk>=4.0",
+    "anthropic>=0.40",
+    "rich>=13.7",
+    "pydantic>=2.8",
+    "python-dotenv>=1.0",
+]
+
+[project.scripts]
+reels-capture = "src.capture:main"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = false
+warn_return_any = true
+warn_unused_configs = true
+ignore_missing_imports = true
+files = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+
+[tool.coverage.run]
+source = ["src"]
+omit = ["tests/*"]
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+]
